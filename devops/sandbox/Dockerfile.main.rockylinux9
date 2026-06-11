@@ -121,6 +121,9 @@ RUN groupadd -r gpadmin && \
     echo "gpadmin ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/gpadmin && \
     chmod 440 /etc/sudoers.d/gpadmin
 
+# ICU fix
+RUN dnf install -y libicu-devel pkgconf pkgconf-pkg-config
+
 # Switch to gpadmin user
 USER gpadmin
 WORKDIR /home/gpadmin
@@ -200,6 +203,14 @@ RUN groupadd -r gpadmin && \
 # Prepare SSH daemon: generate host keys, ensure runtime dir, and allow gpadmin to start it
 RUN ssh-keygen -A && mkdir -p /run/sshd && chmod u+s /usr/sbin/sshd
 
+# ==========================================
+# 🛑 新增這段：Rocky Linux 9 Docker SSH PAM 終極修復
+# 繞過 loginuid 與 systemd 的底層限制，確保 gpinitsystem 能順利透過 SSH 互相溝通
+RUN echo -e "auth       sufficient   pam_permit.so\naccount    sufficient   pam_permit.so\nsession    sufficient   pam_permit.so" > /etc/pam.d/sshd && \
+    echo -e "auth       sufficient   pam_permit.so\naccount    sufficient   pam_permit.so\nsession    sufficient   pam_permit.so" > /etc/pam.d/su && \
+    echo -e "auth       sufficient   pam_permit.so\naccount    sufficient   pam_permit.so\nsession    sufficient   pam_permit.so" > /etc/pam.d/su-l && \
+    echo "UseDNS no" > /etc/ssh/sshd_config.d/00-disable-dns.conf
+
 # Copy built Cloudberry from builder stage
 COPY --from=builder /usr/local/cloudberry-db /usr/local/cloudberry-db
 
@@ -243,14 +254,17 @@ RUN mkdir -p /home/gpadmin/.ssh && \
     ssh-keygen -t rsa -b 4096 -N '' -C 'gpadmin@cloudberry-sandbox' \
                -f /home/gpadmin/.ssh/id_rsa && \
     cat /home/gpadmin/.ssh/id_rsa.pub >> /home/gpadmin/.ssh/authorized_keys && \
+    echo -e "Host *\n    StrictHostKeyChecking no" > /home/gpadmin/.ssh/config && \
     chmod 700 /home/gpadmin/.ssh && \
     chmod 600 /home/gpadmin/.ssh/id_rsa && \
     chmod 644 /home/gpadmin/.ssh/id_rsa.pub && \
     chmod 600 /home/gpadmin/.ssh/authorized_keys && \
+    chmod 600 /home/gpadmin/.ssh/config && \
     chown -R gpadmin:gpadmin /home/gpadmin/.ssh
 
 # Set default user and working directory
-USER gpadmin
+#USER gpadmin
+USER root
 WORKDIR /home/gpadmin
 
 EXPOSE 5432 22
@@ -259,4 +273,8 @@ EXPOSE 5432 22
 VOLUME [ "/sys/fs/cgroup" ]
 
 # Start the container by running the initialization script
-CMD ["bash","-c","/tmp/init_system.sh"]
+#CMD ["bash","-c","/tmp/init_system.sh"]
+#CMD ["bash","-c","/usr/sbin/sshd && /tmp/init_system.sh"]
+#CMD ["/bin/bash", "-c", "/usr/sbin/sshd && su - gpadmin -c 'bash /tmp/init_system.sh'"]
+#CMD ["/bin/bash", "-c", "/usr/sbin/sshd && su - gpadmin -c 'bash /tmp/init_system.sh'; tail -f /dev/null"]
+CMD ["/bin/bash", "-c", "/usr/sbin/sshd && su - gpadmin -c 'source /home/gpadmin/.bashrc && bash /tmp/init_system.sh'; tail -f /dev/null"]
